@@ -18,20 +18,55 @@ trap 'rm -rf "$WORK"' EXIT
 
 log() { echo "==> $*"; }
 
-# --- Android SDK pieces (compileSdk 36) -------------------------------------
+# --- Android SDK (compileSdk 36), installed by this script ------------------
+# No android-actions/setup-android: it failed in CI. GitHub's ubuntu runners
+# ship an SDK at /usr/local/lib/android/sdk; reuse it when present, otherwise
+# download the command-line tools from Google and install into ~/android-sdk.
+SDK_ROOT=""
 SDKMANAGER=""
-if command -v sdkmanager >/dev/null 2>&1; then
-  SDKMANAGER="sdkmanager"
-elif [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
-  SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+for cand in "${ANDROID_HOME:-}" "${ANDROID_SDK_ROOT:-}" \
+            /usr/local/lib/android/sdk "$HOME/android-sdk" \
+            "$HOME/Android/Sdk"; do
+  if [ -n "$cand" ] && [ -x "$cand/cmdline-tools/latest/bin/sdkmanager" ]; then
+    SDK_ROOT="$cand"
+    SDKMANAGER="$cand/cmdline-tools/latest/bin/sdkmanager"
+    break
+  fi
+done
+if [ -z "$SDKMANAGER" ] && command -v sdkmanager >/dev/null 2>&1; then
+  SDKMANAGER="$(command -v sdkmanager)"
+  SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/android-sdk}}"
 fi
-if [ -n "$SDKMANAGER" ]; then
-  log "Installing Android SDK platform 36 / build-tools 36.0.0"
-  yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-  "$SDKMANAGER" "platforms;android-36" "build-tools;36.0.0"
+if [ -z "$SDKMANAGER" ]; then
+  SDK_ROOT="$HOME/android-sdk"
+  log "No Android SDK found; downloading command-line tools -> $SDK_ROOT"
+  mkdir -p "$SDK_ROOT/cmdline-tools"
+  curl -fL --retry 3 -o "$WORK/cmdline-tools.zip" \
+    "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+  unzip -q -o "$WORK/cmdline-tools.zip" -d "$WORK/cmdline-tools-unzip"
+  rm -rf "$SDK_ROOT/cmdline-tools/latest"
+  mv "$WORK/cmdline-tools-unzip/cmdline-tools" "$SDK_ROOT/cmdline-tools/latest"
+  SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+fi
+export ANDROID_HOME="$SDK_ROOT"
+export ANDROID_SDK_ROOT="$SDK_ROOT"
+log "Android SDK root: $SDK_ROOT"
+# Only hit the network for pieces that are actually missing.
+need=()
+[ -d "$SDK_ROOT/platforms/android-36" ] || need+=("platforms;android-36")
+[ -d "$SDK_ROOT/build-tools/36.0.0" ] || need+=("build-tools;36.0.0")
+[ -d "$SDK_ROOT/platform-tools" ] || need+=("platform-tools")
+if [ "${#need[@]}" -gt 0 ]; then
+  log "Installing Android SDK packages: ${need[*]}"
+  yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
+  "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${need[@]}"
 else
-  log "sdkmanager not found; assuming SDK 36 already installed"
+  log "Android SDK platform 36 / build-tools 36.0.0 already installed"
 fi
+test -d "$SDK_ROOT/platforms/android-36"
+test -d "$SDK_ROOT/build-tools/36.0.0"
+# Gradle also reads local.properties; point it at the SDK we just prepared.
+printf 'sdk.dir=%s\n' "$SDK_ROOT" > "$ROOT/local.properties"
 
 # --- TurboDL sibling checkout (nativePreview sources + version probe) -------
 if [ ! -x "$TURBO/gradlew" ]; then
