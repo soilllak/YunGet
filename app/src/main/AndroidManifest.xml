@@ -101,6 +101,11 @@
             android:process=":crash"
             android:theme="@style/Theme.ComposeEmptyActivity" />
 
+        <activity android:name=".mcp.McpSettingsActivity" android:exported="true" android:label="云取 MCP">
+            <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
+        </activity>
+        <service android:name=".mcp.McpWakeService" android:exported="true" android:foregroundServiceType="dataSync" />
+
         <!-- 下载前台服务：下载中保持前台，避免后台限速/进程被杀 -->
         <service
             android:name=".data.download.DownloadService"

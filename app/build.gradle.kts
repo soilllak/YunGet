@@ -146,6 +146,9 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".X"
+            versionNameSuffix = "-X"
+            resValue("string", "app_name", "云取 X")
             if (nativePreviewLibraries != null) {
                 applicationIdSuffix = ".nativepreview"
                 versionNameSuffix = ".1-native-preview"
@@ -153,6 +156,9 @@ android {
             }
         }
         release {
+            applicationIdSuffix = ".X"
+            versionNameSuffix = "-X"
+            resValue("string", "app_name", "云取 X")
             // 有 keystore 配置时使用固定发布签名；否则回退默认（仅本机调试）
             signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = true
