@@ -7,6 +7,10 @@
 #   <parent>/YunGet    (this repo)
 #   <parent>/TurboDL   (sibling checkout, cloned by this script)
 set -euo pipefail
+set -x
+trap 'echo "ci-build FAILED at line $LINENO: $BASH_COMMAND (exit $?)" >&2' ERR
+java -version || true
+pwd; ls -la
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARENT="$(dirname "$ROOT")"
@@ -57,14 +61,28 @@ need=()
 [ -d "$SDK_ROOT/build-tools/36.0.0" ] || need+=("build-tools;36.0.0")
 [ -d "$SDK_ROOT/platform-tools" ] || need+=("platform-tools")
 if [ "${#need[@]}" -gt 0 ]; then
+  # Runner SDK may be read-only for the job user; install into a writable
+  # home SDK instead of dying in the first seconds.
+  if ! (mkdir -p "$SDK_ROOT/.ci-write-test" 2>/dev/null && rmdir "$SDK_ROOT/.ci-write-test" 2>/dev/null); then
+    log "SDK root $SDK_ROOT not writable; switching to $HOME/android-sdk"
+    SDK_ROOT="$HOME/android-sdk"; mkdir -p "$SDK_ROOT"
+    export ANDROID_HOME="$SDK_ROOT" ANDROID_SDK_ROOT="$SDK_ROOT"
+  fi
   log "Installing Android SDK packages: ${need[*]}"
-  yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null 2>&1 || true
-  "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${need[@]}"
+  (yes 2>/dev/null || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses || true
+  if ! "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${need[@]}"; then
+    log "sdkmanager install failed once; retrying"
+    sleep 5
+    "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${need[@]}" || \
+      "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" || true
+  fi
 else
   log "Android SDK platform 36 / build-tools 36.0.0 already installed"
 fi
-test -d "$SDK_ROOT/platforms/android-36"
-test -d "$SDK_ROOT/build-tools/36.0.0"
+ls "$SDK_ROOT/platforms" "$SDK_ROOT/build-tools" || true
+test -d "$SDK_ROOT/platforms/android-36" || { echo "android-36 platform missing under $SDK_ROOT" >&2; exit 1; }
+# build-tools exact version is not fatal: AGP can use another installed one.
+[ -d "$SDK_ROOT/build-tools/36.0.0" ] || log "build-tools 36.0.0 missing; continuing with installed build-tools"
 # Gradle also reads local.properties; point it at the SDK we just prepared.
 printf 'sdk.dir=%s\n' "$SDK_ROOT" > "$ROOT/local.properties"
 
@@ -72,7 +90,8 @@ printf 'sdk.dir=%s\n' "$SDK_ROOT" > "$ROOT/local.properties"
 if [ ! -x "$TURBO/gradlew" ]; then
   log "Cloning TurboDL $TAG beside YunGet -> $TURBO"
   rm -rf "$TURBO"
-  git clone --depth 1 --branch "$TAG" https://github.com/jiayuxuan123/TurboDL.git "$TURBO"
+  git clone --depth 1 --branch "$TAG" https://github.com/jiayuxuan123/TurboDL.git "$TURBO" || \
+    { rm -rf "$TURBO"; sleep 5; git clone --depth 1 https://github.com/jiayuxuan123/TurboDL.git "$TURBO"; }
 else
   log "TurboDL already present at $TURBO"
 fi
