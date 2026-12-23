@@ -162,10 +162,14 @@ else
     download_asset "mavenLocal" "$WORK/mavenLocal.zip" "mavenLocal.zip"
     mkdir -p "$WORK/m2" "$HOME/.m2/repository"
     unzip -q -o "$WORK/mavenLocal.zip" -d "$WORK/m2"
-    # Accept layouts: dev/... | repository/dev/... | .m2/repository/dev/...
-    src="$(dirname "$(find "$WORK/m2" -type d -path '*/dev/turbodl' | head -n1)")"
-    test -n "$src"
-    cp -R "$src/dev" "$HOME/.m2/repository/"
+    # The v0.7.1 archive contains module/version/... directly at its root.
+    # Copy only the required modules under their Maven group coordinates.
+    for m in "${MODULES[@]}"; do
+      src="$WORK/m2/$m/$VERSION"
+      test -f "$src/$m-$VERSION.jar" || { echo "Missing $m in mavenLocal.zip" >&2; exit 1; }
+      mkdir -p "$HOME/.m2/repository/dev/turbodl/$m"
+      cp -R "$src" "$HOME/.m2/repository/dev/turbodl/$m/"
+    done
   fi
   maven_ok || { echo "TurboDL artifacts still missing in mavenLocal" >&2; exit 1; }
 fi
