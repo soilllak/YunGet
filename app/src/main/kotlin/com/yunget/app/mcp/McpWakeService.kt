@@ -22,8 +22,8 @@ import com.yunget.app.ui.viewmodel.ResolveViewModel
 import kotlinx.coroutines.*
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -35,14 +35,14 @@ object McpConfig {
     const val PORT = 8765
     const val URL = "http://127.0.0.1:8765/mcp"
     private const val PREFS = "yunget_mcp"
-    fun token(context: Context): String {
+    @Synchronized fun token(context: Context): String {
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         p.getString("token", null)?.takeIf { it.isNotBlank() }?.let { return it }
         val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
         val t = bytes.joinToString("") { "%02x".format(it) }
         p.edit().putString("token", t).apply(); return t
     }
-    fun resetToken(context: Context): String {
+    @Synchronized fun resetToken(context: Context): String {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove("token").apply()
         return token(context)
     }
@@ -83,41 +83,69 @@ class McpWakeService : Service() {
     }
 
     private suspend fun serve() {
-        val ss = ServerSocket(McpConfig.PORT, 16, InetAddress.getByName("127.0.0.1")); server = ss
-        while (!ss.isClosed) {
-            val socket = try { ss.accept() } catch (_: Exception) { break }
-            scope.launch { handle(socket) }
+        try {
+            val ss = ServerSocket(McpConfig.PORT, 16, InetAddress.getByName("127.0.0.1"))
+            server = ss
+            while (!ss.isClosed) {
+                val socket = try { ss.accept() } catch (_: Exception) { break }
+                scope.launch { runCatching { handle(socket) }.onFailure { socket.close() } }
+            }
+        } catch (_: Exception) {
+            stopSelf()
+        } finally {
+            server = null
         }
+    }
+
+    private fun readHeaders(input: InputStream): List<String> {
+        val bytes = ByteArrayOutputStream()
+        var tail = 0
+        while (bytes.size() < 16_384) {
+            val next = input.read()
+            if (next < 0) throw IllegalArgumentException("incomplete HTTP headers")
+            bytes.write(next)
+            tail = (tail shl 8) or next
+            if (tail == 0x0d0a0d0a) {
+                return String(bytes.toByteArray(), Charsets.ISO_8859_1).dropLast(4).split("\r\n")
+            }
+        }
+        throw IllegalArgumentException("HTTP headers too large")
     }
 
     private suspend fun handle(socket: Socket) = withContext(Dispatchers.IO) {
         socket.use { s ->
-            s.soTimeout = 180_000
-            val reader = BufferedReader(InputStreamReader(s.getInputStream(), Charsets.UTF_8))
-            val first = reader.readLine() ?: return@use
-            val parts = first.split(" "); val method = parts.getOrNull(0).orEmpty(); val path = parts.getOrNull(1).orEmpty()
-            var len = 0; var auth = ""; var session = ""
-            while (true) { val line = reader.readLine() ?: break; if (line.isEmpty()) break
+            s.soTimeout = 15_000
+            val input = s.getInputStream()
+            val headers = readHeaders(input)
+            val parts = headers.first().split(" "); val method = parts.getOrNull(0).orEmpty(); val path = parts.getOrNull(1).orEmpty()
+            var len = -1; var auth = ""; var session = ""
+            headers.drop(1).forEach { line ->
                 val i = line.indexOf(':'); if (i > 0) { val k = line.substring(0, i).trim().lowercase(); val v = line.substring(i + 1).trim()
-                    when (k) { "content-length" -> len = v.toIntOrNull() ?: 0; "authorization" -> auth = v; "mcp-session-id" -> session = v } } }
+                    when (k) { "content-length" -> len = v.toIntOrNull() ?: -1; "authorization" -> auth = v; "mcp-session-id" -> session = v } } }
             fun reply(code: Int, body: String, extra: String = "") {
                 val b = body.toByteArray(Charsets.UTF_8)
                 s.getOutputStream().write("HTTP/1.1 $code OK\r\nContent-Type: application/json\r\nContent-Length: ${b.size}\r\nConnection: close\r\n$extra\r\n".toByteArray())
                 s.getOutputStream().write(b); s.getOutputStream().flush()
             }
-            if (!path.startsWith("/mcp")) { reply(404, "{}"); return@use }
+            if (path != "/mcp") { reply(404, "{}"); return@use }
             if (auth != "Bearer ${McpConfig.token(this@McpWakeService)}") { reply(401, """{"error":"unauthorized"}"""); return@use }
             lastUse = System.currentTimeMillis()
-            if (method == "DELETE") { sessions.remove(session); reply(200, "{}"); return@use }
+            if (method == "DELETE") { synchronized(sessions) { sessions.remove(session) }; reply(200, "{}"); return@use }
             if (method != "POST") { reply(405, "{}"); return@use }
-            val buf = CharArray(len); var read = 0
-            while (read < len) { val n = reader.read(buf, read, len - read); if (n < 0) break; read += n }
-            val req = runCatching { JSONObject(String(buf, 0, read)) }.getOrElse { reply(400, "{}"); return@use }
+            if (len !in 1..1_048_576) { reply(413, "{}"); return@use }
+            val buf = ByteArray(len); var read = 0
+            while (read < len) {
+                val n = input.read(buf, read, len - read)
+                if (n < 0) { reply(400, "{}"); return@use }
+                read += n
+            }
+            s.soTimeout = 180_000
+            val req = runCatching { JSONObject(String(buf, Charsets.UTF_8)) }.getOrElse { reply(400, "{}"); return@use }
             val id = req.opt("id"); val m = req.optString("method"); val params = req.optJSONObject("params") ?: JSONObject()
             if (id == null || id == JSONObject.NULL) { reply(202, ""); return@use }
             try {
                 when (m) {
-                    "initialize" -> { val sid = UUID.randomUUID().toString(); sessions += sid
+                    "initialize" -> { val sid = UUID.randomUUID().toString(); synchronized(sessions) { sessions += sid }
                         reply(200, result(id, JSONObject().put("protocolVersion", "2025-03-26")
                             .put("capabilities", JSONObject().put("tools", JSONObject()))
                             .put("serverInfo", JSONObject().put("name", "YunGet").put("version", "1.0"))),
@@ -250,7 +278,8 @@ class McpWakeService : Service() {
                     .put("savePath", t.savePath).put("error", t.errorMsg)) } }).toString()
             }
             "yunget_task_control" -> {
-                ensureVm(); val id = args.getLong("id"); val mgr = manager!!
+                withContext(Dispatchers.Main) { ensureVm() }
+                val id = args.getLong("id"); val mgr = manager!!
                 when (args.getString("action")) {
                     "pause" -> mgr.pause(id); "resume" -> mgr.start(id); "cancel" -> mgr.remove(id)
                     else -> throw IllegalArgumentException("action 只能 pause|resume|cancel")

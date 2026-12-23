@@ -87,7 +87,7 @@ test -d "$SDK_ROOT/platforms/android-36" || { echo "android-36 platform missing 
 printf 'sdk.dir=%s\n' "$SDK_ROOT" > "$ROOT/local.properties"
 
 # --- TurboDL sibling checkout (nativePreview sources + version probe) -------
-if [ ! -x "$TURBO/gradlew" ]; then
+if [ ! -f "$TURBO/gradlew" ]; then
   log "Cloning TurboDL $TAG beside YunGet -> $TURBO"
   rm -rf "$TURBO"
   git clone --depth 1 --branch "$TAG" https://github.com/jiayuxuan123/TurboDL.git "$TURBO" || \
@@ -157,7 +157,7 @@ else
   log "Publishing TurboDL modules to mavenLocal: ${MODULES[*]}"
   tasks=()
   for m in "${MODULES[@]}"; do tasks+=(":$m:publishToMavenLocal"); done
-  if ! (cd "$TURBO" && ./gradlew "${tasks[@]}" --no-daemon); then
+  if ! (cd "$TURBO" && bash ./gradlew "${tasks[@]}" --no-daemon); then
     log "publishToMavenLocal failed; falling back to release mavenLocal.zip"
     download_asset "mavenLocal" "$WORK/mavenLocal.zip" "mavenLocal.zip"
     mkdir -p "$WORK/m2" "$HOME/.m2/repository"
@@ -207,7 +207,7 @@ test -f "$JNI/arm64-v8a/libturbodl_engine.so"
 # --- Build YunGet X debug APK (installable, coexist .X package) --------------
 log "Building :app:assembleDebug with native libraries from $JNI"
 cd "$ROOT"
-./gradlew :app:assembleDebug --no-daemon \
+bash ./gradlew :app:assembleDebug --no-daemon \
   "-PyungetNativePreviewLibraries=$JNI"
 
 # --- Verify the native engine is really inside the APKs ----------------------
