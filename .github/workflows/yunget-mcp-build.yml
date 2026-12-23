@@ -1,0 +1,28 @@
+name: YunGet MCP Build
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      # Checkout into a subdirectory so scripts/ci-build.sh can clone
+      # TurboDL beside YunGet (../TurboDL) inside the workspace.
+      # actions/checkout cannot use a path outside the workspace.
+      - uses: actions/checkout@v4
+        with:
+          path: YunGet
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Build YunGet X (MCP) APK
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash YunGet/scripts/ci-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yunget-x-mcp-apk
+          path: YunGet/app/build/outputs/apk/debug/*.apk
