@@ -149,11 +149,8 @@ android {
             applicationIdSuffix = ".X"
             versionNameSuffix = "-X"
             resValue("string", "app_name", "云取 X")
-            if (nativePreviewLibraries != null) {
-                applicationIdSuffix = ".nativepreview"
-                versionNameSuffix = ".1-native-preview"
-                resValue("string", "app_name", "云取·原生测试")
-            }
+            // Native-engine CI builds keep the coexist .X identity above;
+            // do not switch to the old .nativepreview package here.
         }
         release {
             applicationIdSuffix = ".X"
