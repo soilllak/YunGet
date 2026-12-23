@@ -1,5 +1,11 @@
 pluginManagement {
     repositories {
+        // GitHub Actions 在海外运行，优先直连官方仓库；国内仍优先使用下方镜像。
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            gradlePluginPortal()
+            google()
+            mavenCentral()
+        }
         // 阿里云镜像：国内可直连，优先使用，避免去连被墙的 Gradle Plugin Portal
         maven { url = uri("https://maven.aliyun.com/repository/gradle-plugin") } // 镜像 Gradle Plugin Portal（KSP 插件标记在这里）
         maven { url = uri("https://maven.aliyun.com/repository/google") }         // 镜像 Google Maven
@@ -16,6 +22,10 @@ dependencyResolutionManagement {
     repositories {
         // TurboDL SDK 以 dev.turbodl:*:0.1.0 发布在本地 Maven（~/.m2），优先解析
         mavenLocal()
+        if (System.getenv("GITHUB_ACTIONS") == "true") {
+            google()
+            mavenCentral()
+        }
         maven { url = uri("https://maven.aliyun.com/repository/google") }
         maven { url = uri("https://maven.aliyun.com/repository/public") }
         google()
